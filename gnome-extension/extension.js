@@ -1,3 +1,4 @@
+import Cairo from 'cairo';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
@@ -25,6 +26,55 @@ class StayOpenSwitchItem extends PopupMenu.PopupSwitchMenuItem {
     activate(_event) {
         if (this._switch.mapped)
             this.toggle();
+    }
+});
+
+const TempSlider = GObject.registerClass(
+class TempSlider extends Slider {
+    vfunc_repaint() {
+        const cr = this.get_context();
+        const themeNode = this.get_theme_node();
+        const [width, height] = this.get_surface_size();
+        const rtl = this.get_text_direction() === Clutter.TextDirection.RTL;
+
+        const barHeight = this._barLevelHeight || 6;
+        const radius = Math.min(width - 1, barHeight) / 2;
+        const cy = height / 2;
+        const left = radius + 0.5;
+        const right = Math.max(left, width - radius - 0.5);
+
+        // Full warm-to-cool spectrum pill track
+        const gradient = rtl
+            ? new Cairo.LinearGradient(width, 0, 0, 0)
+            : new Cairo.LinearGradient(0, 0, width, 0);
+        gradient.addColorStopRGBA(0.0, 0.96, 0.62, 0.24, 1.0); // 2900K warm amber
+        gradient.addColorStopRGBA(0.48, 0.98, 0.96, 0.91, 1.0); // ~4900K neutral
+        gradient.addColorStopRGBA(1.0, 0.42, 0.72, 1.0, 1.0); // 7000K cool daylight
+
+        cr.newPath();
+        cr.arc(left, cy, radius, Math.PI / 2, (3 * Math.PI) / 2);
+        cr.arc(right, cy, radius, -Math.PI / 2, Math.PI / 2);
+        cr.closePath();
+
+        cr.setSource(gradient);
+        cr.fillPreserve();
+
+        // Subtle outline using theme foreground color (readable on both light & dark themes)
+        const fg = themeNode.get_foreground_color();
+        cr.setSourceRGBA(fg.red / 255.0, fg.green / 255.0, fg.blue / 255.0, 0.28);
+        cr.setLineWidth(1.0);
+        cr.stroke();
+
+        // Native slider handle on top
+        let handleX = this._handleRadius +
+            (width - 2 * this._handleRadius) * this._value / this._maxValue;
+        if (rtl)
+            handleX = width - handleX;
+
+        cr.setSourceColor(fg);
+        cr.arc(handleX, cy, this._handleRadius, 0, Math.PI * 2);
+        cr.fill();
+        cr.$dispose();
     }
 });
 
@@ -165,6 +215,7 @@ class ElgatoIndicator extends PanelMenu.Button {
         }));
         this._brightnessSlider = new Slider(0.5);
         this._brightnessSlider.accessible_name = 'Brightness';
+        this._brightnessSlider.add_style_class_name('elgato-slider');
         const brightnessSliderBin = new St.Bin({
             style_class: 'slider-bin',
             child: this._brightnessSlider,
@@ -230,9 +281,9 @@ class ElgatoIndicator extends PanelMenu.Button {
             style_class: 'elgato-slider-icon',
             y_align: Clutter.ActorAlign.CENTER,
         }));
-        this._tempSlider = new Slider(0.4);
+        this._tempSlider = new TempSlider(0.4);
         this._tempSlider.accessible_name = 'Color Temperature';
-        this._tempSlider.add_style_class_name('elgato-temp-slider');
+        this._tempSlider.add_style_class_name('elgato-slider');
         const tempSliderBin = new St.Bin({
             style_class: 'slider-bin',
             child: this._tempSlider,
@@ -316,7 +367,7 @@ class ElgatoIndicator extends PanelMenu.Button {
 
                 const btn = new St.Button({
                     child: btnContent,
-                    style_class: 'elgato-preset-button',
+                    style_class: 'button elgato-preset-button',
                     x_expand: true,
                     can_focus: true,
                 });
@@ -367,7 +418,7 @@ class ElgatoIndicator extends PanelMenu.Button {
                 icon_name: 'view-refresh-symbolic',
                 icon_size: 14,
             }),
-            style_class: 'elgato-icon-button',
+            style_class: 'icon-button elgato-icon-button',
             accessible_name: 'Refresh state',
             can_focus: true,
         });
@@ -381,7 +432,7 @@ class ElgatoIndicator extends PanelMenu.Button {
                 icon_name: 'emblem-system-symbolic',
                 icon_size: 14,
             }),
-            style_class: 'elgato-icon-button',
+            style_class: 'icon-button elgato-icon-button',
             accessible_name: 'Extension Settings',
             can_focus: true,
         });
@@ -393,6 +444,11 @@ class ElgatoIndicator extends PanelMenu.Button {
 
         footerItem.add_child(footerRow);
         this.menu.addMenuItem(footerItem);
+    }
+
+    _formatDisplayKelvin(kelvin) {
+        const rounded = Math.round(kelvin / 50) * 50;
+        return `${Math.max(KELVIN_MIN, Math.min(KELVIN_MAX, rounded))} K`;
     }
 
     _sliderValueToKelvin(val) {
@@ -540,7 +596,7 @@ class ElgatoIndicator extends PanelMenu.Button {
                 this._tempSlider.block_signal_handler(this._tempSliderId);
                 this._tempSlider.value = this._kelvinToSliderValue(state.kelvin);
                 this._tempSlider.unblock_signal_handler(this._tempSliderId);
-                this._tempLabel.text = `${state.kelvin} K`;
+                this._tempLabel.text = this._formatDisplayKelvin(state.kelvin);
             }
         } finally {
             this._syncing = false;
@@ -551,9 +607,9 @@ class ElgatoIndicator extends PanelMenu.Button {
                 state.brightness === preset.brightness &&
                 Math.abs(state.kelvin - preset.kelvin) <= 40;
             if (active)
-                btn.add_style_class_name('elgato-preset-button-active');
+                btn.add_style_class_name('default');
             else
-                btn.remove_style_class_name('elgato-preset-button-active');
+                btn.remove_style_class_name('default');
         }
     }
 

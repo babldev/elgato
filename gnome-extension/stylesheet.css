@@ -11,7 +11,7 @@
 }
 
 .elgato-error-item {
-    color: #f66151;
+    color: #c01c28;
     font-size: 0.9em;
 }
 
@@ -49,9 +49,8 @@
     opacity: 0.85;
 }
 
-.elgato-temp-slider {
-    -barlevel-background-color: rgba(255, 255, 255, 0.16);
-    -barlevel-active-background-color: rgba(255, 196, 107, 0.85);
+.elgato-slider {
+    -barlevel-height: 6px;
 }
 
 .elgato-temp-ends {
@@ -79,27 +78,8 @@
 
 .elgato-preset-button {
     border-radius: 10px;
-    padding: 7px 10px;
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    transition-duration: 120ms;
-}
-
-.elgato-preset-button:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-}
-
-.elgato-preset-button:active {
-    background-color: rgba(255, 255, 255, 0.22);
-}
-
-.elgato-preset-button-active {
-    background-color: rgba(233, 84, 32, 0.28);
-    border-color: rgba(233, 84, 32, 0.85);
-}
-
-.elgato-preset-button-active:hover {
-    background-color: rgba(233, 84, 32, 0.38);
+    padding: 8px 10px;
+    font-weight: normal;
 }
 
 .elgato-preset-name {
@@ -109,7 +89,7 @@
 
 .elgato-preset-meta {
     font-size: 0.78em;
-    opacity: 0.72;
+    opacity: 0.78;
 }
 
 .elgato-footer-row {
@@ -118,10 +98,6 @@
 
 .elgato-icon-button {
     border-radius: 99px;
-    padding: 5px;
-    background-color: rgba(255, 255, 255, 0.06);
-}
-
-.elgato-icon-button:hover {
-    background-color: rgba(255, 255, 255, 0.14);
+    padding: 6px;
+    min-height: 0;
 }
