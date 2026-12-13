@@ -15,9 +15,10 @@ import {
     KELVIN_MAX,
     KELVIN_MIN,
     PRESETS,
+    kelvinToApi,
 } from './elgatoClient.js';
 
-const SLIDER_DEBOUNCE_MS = 75;
+const MIN_SEND_INTERVAL_MS = 25;
 
 const StayOpenSwitchItem = GObject.registerClass(
 class StayOpenSwitchItem extends PopupMenu.PopupSwitchMenuItem {
@@ -45,8 +46,12 @@ class ElgatoIndicator extends PanelMenu.Button {
         this._syncing = false;
         this._inBrightnessDrag = false;
         this._inTempDrag = false;
-        this._brightnessDebounceId = 0;
-        this._tempDebounceId = 0;
+        this._updateInFlight = false;
+        this._queuedUpdate = null;
+        this._throttleTimerId = 0;
+        this._lastSendTimeUs = 0;
+        this._lastSentBrightness = null;
+        this._lastSentTempApi = null;
 
         this._iconOn = Gio.icon_new_for_string(
             `${extension.path}/icons/elgato-light-on-symbolic.svg`);
@@ -109,7 +114,7 @@ class ElgatoIndicator extends PanelMenu.Button {
         });
         this._powerToggledId = this._powerItem.connect('toggled', (_item, state) => {
             if (!this._syncing)
-                this._sendUpdate({on: state}).catch(logError);
+                this._enqueueUpdate({on: state});
         });
         this.menu.addMenuItem(this._powerItem);
 
@@ -179,14 +184,15 @@ class ElgatoIndicator extends PanelMenu.Button {
             const pct = Math.round(this._brightnessSlider.value * 100);
             this._brightnessLabel.text = `${pct}%`;
             if (!this._syncing)
-                this._scheduleBrightnessUpdate(pct);
+                this._enqueueBrightness(pct);
         });
         this._brightnessSlider.connect('drag-begin', () => {
             this._inBrightnessDrag = true;
         });
         this._brightnessSlider.connect('drag-end', () => {
             this._inBrightnessDrag = false;
-            this._flushBrightnessUpdate();
+            const pct = Math.round(this._brightnessSlider.value * 100);
+            this._enqueueBrightness(pct, true);
         });
 
         // 4. Color temperature slider
@@ -261,14 +267,15 @@ class ElgatoIndicator extends PanelMenu.Button {
             const kelvin = this._sliderValueToKelvin(this._tempSlider.value);
             this._tempLabel.text = `${kelvin} K`;
             if (!this._syncing)
-                this._scheduleTempUpdate(kelvin);
+                this._enqueueTemp(kelvin);
         });
         this._tempSlider.connect('drag-begin', () => {
             this._inTempDrag = true;
         });
         this._tempSlider.connect('drag-end', () => {
             this._inTempDrag = false;
-            this._flushTempUpdate();
+            const kelvin = this._sliderValueToKelvin(this._tempSlider.value);
+            this._enqueueTemp(kelvin, true);
         });
 
         // 5. Presets grid
@@ -314,11 +321,18 @@ class ElgatoIndicator extends PanelMenu.Button {
                     can_focus: true,
                 });
                 btn.connect('clicked', () => {
-                    this._sendUpdate({
+                    const optimistic = {
                         on: true,
                         brightness: preset.brightness,
                         kelvin: preset.kelvin,
-                    }).catch(logError);
+                        temperatureApi: kelvinToApi(preset.kelvin),
+                    };
+                    this._applyState(optimistic);
+                    this._enqueueUpdate({
+                        on: true,
+                        brightness: preset.brightness,
+                        kelvin: preset.kelvin,
+                    });
                 });
                 row.add_child(btn);
                 this._presetButtons.push({preset, btn});
@@ -392,80 +406,84 @@ class ElgatoIndicator extends PanelMenu.Button {
         return (clamped - KELVIN_MIN) / (KELVIN_MAX - KELVIN_MIN);
     }
 
-    _scheduleBrightnessUpdate(pct) {
-        if (this._brightnessDebounceId) {
-            GLib.source_remove(this._brightnessDebounceId);
-            this._brightnessDebounceId = 0;
+    _enqueueBrightness(pct, force = false) {
+        if (!force && pct === this._lastSentBrightness && this._queuedUpdate?.brightness === undefined)
+            return;
+        this._enqueueUpdate({brightness: pct});
+    }
+
+    _enqueueTemp(kelvin, force = false) {
+        const apiVal = kelvinToApi(kelvin);
+        if (!force && apiVal === this._lastSentTempApi && this._queuedUpdate?.kelvin === undefined)
+            return;
+        this._enqueueUpdate({kelvin});
+    }
+
+    _enqueueUpdate(partial) {
+        this._queuedUpdate = {...(this._queuedUpdate ?? {}), ...partial};
+        this._pumpQueue();
+    }
+
+    _pumpQueue() {
+        if (this._updateInFlight || !this._queuedUpdate)
+            return;
+
+        if (this._throttleTimerId)
+            return;
+
+        const nowUs = GLib.get_monotonic_time();
+        const elapsedMs = (nowUs - this._lastSendTimeUs) / 1000;
+        const remainingMs = MIN_SEND_INTERVAL_MS - elapsedMs;
+
+        if (remainingMs > 1) {
+            this._throttleTimerId = GLib.timeout_add(
+                GLib.PRIORITY_DEFAULT, Math.ceil(remainingMs), () => {
+                    this._throttleTimerId = 0;
+                    this._pumpQueue();
+                    return GLib.SOURCE_REMOVE;
+                });
+            return;
         }
-        this._pendingBrightness = pct;
-        this._brightnessDebounceId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, SLIDER_DEBOUNCE_MS, () => {
-                this._brightnessDebounceId = 0;
-                const val = this._pendingBrightness;
-                this._pendingBrightness = undefined;
-                if (val !== undefined)
-                    this._sendUpdate({brightness: val}).catch(logError);
-                return GLib.SOURCE_REMOVE;
+
+        const update = this._queuedUpdate;
+        this._queuedUpdate = null;
+        if (update.brightness !== undefined)
+            this._lastSentBrightness = update.brightness;
+        if (update.kelvin !== undefined)
+            this._lastSentTempApi = kelvinToApi(update.kelvin);
+
+        this._lastSendTimeUs = nowUs;
+        this._updateInFlight = true;
+
+        this._sendUpdate(update)
+            .catch(logError)
+            .finally(() => {
+                this._updateInFlight = false;
+                this._pumpQueue();
             });
-    }
-
-    _flushBrightnessUpdate() {
-        if (this._brightnessDebounceId) {
-            GLib.source_remove(this._brightnessDebounceId);
-            this._brightnessDebounceId = 0;
-        }
-        const pct = Math.round(this._brightnessSlider.value * 100);
-        this._pendingBrightness = undefined;
-        this._sendUpdate({brightness: pct}).catch(logError);
-    }
-
-    _scheduleTempUpdate(kelvin) {
-        if (this._tempDebounceId) {
-            GLib.source_remove(this._tempDebounceId);
-            this._tempDebounceId = 0;
-        }
-        this._pendingKelvin = kelvin;
-        this._tempDebounceId = GLib.timeout_add(
-            GLib.PRIORITY_DEFAULT, SLIDER_DEBOUNCE_MS, () => {
-                this._tempDebounceId = 0;
-                const val = this._pendingKelvin;
-                this._pendingKelvin = undefined;
-                if (val !== undefined)
-                    this._sendUpdate({kelvin: val}).catch(logError);
-                return GLib.SOURCE_REMOVE;
-            });
-    }
-
-    _flushTempUpdate() {
-        if (this._tempDebounceId) {
-            GLib.source_remove(this._tempDebounceId);
-            this._tempDebounceId = 0;
-        }
-        const kelvin = this._sliderValueToKelvin(this._tempSlider.value);
-        this._pendingKelvin = undefined;
-        this._sendUpdate({kelvin}).catch(logError);
     }
 
     async _togglePower() {
         if (!this._state)
             await this._refreshState();
-        const nextOn = !(this._state?.on ?? false);
-        await this._sendUpdate({on: nextOn});
+        const currentOn = this._queuedUpdate?.on ?? this._state?.on ?? false;
+        this._enqueueUpdate({on: !currentOn});
     }
 
     async _stepBrightness(delta) {
         if (!this._state)
             await this._refreshState();
-        const base = this._state?.brightness ?? 50;
+        const base = this._queuedUpdate?.brightness ?? this._state?.brightness ?? 50;
         const next = Math.max(0, Math.min(100, base + delta));
-        await this._sendUpdate({on: true, brightness: next});
+        this._enqueueUpdate({on: true, brightness: next});
     }
 
     async _refreshState() {
         try {
             const state = await this._client.getState(this._cancellable);
             this._offline = false;
-            this._applyState(state);
+            if (!this._updateInFlight && !this._queuedUpdate)
+                this._applyState(state);
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                 this._setOffline(e.message ?? String(e));
@@ -476,7 +494,11 @@ class ElgatoIndicator extends PanelMenu.Button {
         try {
             const state = await this._client.applyUpdate(update, this._cancellable);
             this._offline = false;
-            this._applyState(state);
+            // Only sync widgets back from the device once no newer interaction is queued.
+            if (!this._queuedUpdate)
+                this._applyState(state);
+            else
+                this._state = state;
         } catch (e) {
             if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
                 this._setOffline(e.message ?? String(e));
@@ -494,6 +516,8 @@ class ElgatoIndicator extends PanelMenu.Button {
 
     _applyState(state) {
         this._state = state;
+        this._lastSentBrightness = state.brightness;
+        this._lastSentTempApi = state.temperatureApi;
         this._errorItem.visible = false;
 
         this._panelIcon.gicon = state.on ? this._iconOn : this._iconOff;
@@ -534,14 +558,11 @@ class ElgatoIndicator extends PanelMenu.Button {
     }
 
     destroy() {
-        if (this._brightnessDebounceId) {
-            GLib.source_remove(this._brightnessDebounceId);
-            this._brightnessDebounceId = 0;
+        if (this._throttleTimerId) {
+            GLib.source_remove(this._throttleTimerId);
+            this._throttleTimerId = 0;
         }
-        if (this._tempDebounceId) {
-            GLib.source_remove(this._tempDebounceId);
-            this._tempDebounceId = 0;
-        }
+        this._queuedUpdate = null;
         if (this._settingsChangedId) {
             this._settings.disconnect(this._settingsChangedId);
             this._settingsChangedId = 0;
