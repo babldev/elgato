@@ -1,0 +1,127 @@
+.elgato-panel-icon-off {
+    opacity: 0.55;
+}
+
+.elgato-panel-icon-offline {
+    opacity: 0.35;
+}
+
+.elgato-menu-header-item {
+    min-width: 280px;
+}
+
+.elgato-error-item {
+    color: #f66151;
+    font-size: 0.9em;
+}
+
+.elgato-slider-item {
+    padding-top: 4px;
+    padding-bottom: 6px;
+}
+
+.elgato-slider-container {
+    spacing: 4px;
+    min-width: 272px;
+}
+
+.elgato-slider-header {
+    spacing: 8px;
+}
+
+.elgato-slider-title {
+    font-weight: 600;
+    font-size: 0.95em;
+}
+
+.elgato-slider-value {
+    font-weight: 600;
+    font-size: 0.95em;
+    font-variant-numeric: tabular-nums;
+}
+
+.elgato-slider-row {
+    spacing: 10px;
+}
+
+.elgato-slider-icon {
+    icon-size: 16px;
+    opacity: 0.85;
+}
+
+.elgato-temp-slider {
+    -barlevel-background-color: rgba(255, 255, 255, 0.16);
+    -barlevel-active-background-color: rgba(255, 196, 107, 0.85);
+}
+
+.elgato-temp-ends {
+    padding-left: 26px;
+}
+
+.elgato-caption {
+    font-size: 0.8em;
+    opacity: 0.65;
+}
+
+.elgato-presets-item {
+    padding-top: 6px;
+    padding-bottom: 8px;
+}
+
+.elgato-presets-container {
+    spacing: 8px;
+    min-width: 272px;
+}
+
+.elgato-presets-row {
+    spacing: 8px;
+}
+
+.elgato-preset-button {
+    border-radius: 10px;
+    padding: 7px 10px;
+    background-color: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    transition-duration: 120ms;
+}
+
+.elgato-preset-button:hover {
+    background-color: rgba(255, 255, 255, 0.15);
+}
+
+.elgato-preset-button:active {
+    background-color: rgba(255, 255, 255, 0.22);
+}
+
+.elgato-preset-button-active {
+    background-color: rgba(233, 84, 32, 0.28);
+    border-color: rgba(233, 84, 32, 0.85);
+}
+
+.elgato-preset-button-active:hover {
+    background-color: rgba(233, 84, 32, 0.38);
+}
+
+.elgato-preset-name {
+    font-weight: 700;
+    font-size: 0.92em;
+}
+
+.elgato-preset-meta {
+    font-size: 0.78em;
+    opacity: 0.72;
+}
+
+.elgato-footer-row {
+    spacing: 8px;
+}
+
+.elgato-icon-button {
+    border-radius: 99px;
+    padding: 5px;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+.elgato-icon-button:hover {
+    background-color: rgba(255, 255, 255, 0.14);
+}
